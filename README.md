@@ -1,3 +1,5 @@
+[![BuyMeACoffee](https://img.shields.io/badge/BuyMeA-Coffee-tan.svg)](https://buymeacoffee.com/thenumbernine)<br>
+
 Lua + luaffifb + emscripten's SDL / GLES to WASM -- used a browser port of my LuaJIT + OpenGL + SDL framework, found [here](https://github.com/thenumbernine/glapp-js).
 
 The Lua implementation is Lua 5.4.7 with some small modifications for LuaJIT parsing compatability.

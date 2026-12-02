@@ -19,3 +19,9 @@ assert.eq(ffi.sizeof(uint16_t_16), 2*16)
 
 local uint16_t_16_85 = arrayType(uint16_t_16, 85)
 assert.eq(ffi.sizeof(uint16_t_16_85), 2*16*85)
+
+local T = ffi.typeof([[struct {
+	$ a;
+	int b;
+}]], uint16_t_16_85)
+assert.eq(ffi.offsetof(T, 'b'), 2*16*85)

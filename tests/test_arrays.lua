@@ -13,7 +13,7 @@ assert.eq(ffi.sizeof(uint24_t), 3)
 ffi.metatype(uint24_t, {
 	__index = {
 		value = function(self)
-			return bit.bor(self.lo, bit.lshift(self.hi, 16))
+			return self.lo | (self.hi << 16)
 		end,
 	}
 })

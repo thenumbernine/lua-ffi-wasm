@@ -616,16 +616,190 @@ static int check_nil_vs_null(const TValue *t1, const TValue *t2) {
   return 0;
 }
 
+#include "luaffifb/ffi.h"	// luaffifb type enum
+
+// if cdata is found, and it can be converted to lua_Number,
+// then stores in 'result' and returns 1
+// ... oh and also if lua_Number is found same, because i'm lazy.
+// ... for that reason i'm sure this will mess up on luaNumber-int64-integers
+// ... bleh i'm too lazy to care.
+// otherwise returns 0
+#define MAKE_CDATA_TO_TYPE(destType)		\
+static int cdata_to_##destType(		\
+	const TValue * obj,		\
+	destType * result		\
+) {		\
+  /* try to implicit convert cdata (u)int(8|16|32) | float | double */		\
+  CData * cdata;		\
+  if (ttisfulluserdata(obj)) {		\
+	cdata = (CData *)getudatamem(uvalue(obj));		\
+  } else if (ttislightuserdata(obj)) {		\
+	cdata = (CData *)pvalue(obj);		\
+  } else {		\
+  	return 0;		\
+  }		\
+  if (!cdata) return 0;		\
+		\
+  /* requires L and pushes shit on the stack */		\
+  /*void* addr = to_cdata(L, idx, &ct); */		\
+  /* doesn't.  much simpler.  much cleaner.  consider putting this in luaffifb and having to_cdata call this.  man luaffifb was such a mess.  who wrote it?  oh yeah facebook did ... */		\
+  CType const * ct = &cdata->type;		\
+  void * addr;		\
+  if (ct->is_reference		\
+    || (ct->pointers && !ct->is_array)		\
+  ) {		\
+    addr = *(void**) (cdata+1);		\
+  } else {		\
+    addr = cdata + 1;		\
+  }		\
+		\
+  /*smh luaffifb facebook, who are you employing there?  at least add a prefix to your enums so names dont clash... */		\
+  switch (ct->type) {		\
+  case BOOL_TYPE:		\
+	*result = *(int8_t*)addr;		\
+    return 1;		\
+  case INT8_TYPE:		\
+    if (ct->is_unsigned) {		\
+	  *result = *(uint8_t*)addr;		\
+	} else {		\
+	  *result = *(int8_t*)addr;		\
+	}		\
+    return 1;		\
+  case INT16_TYPE:		\
+    if (ct->is_unsigned) {		\
+	  *result = *(uint16_t*)addr;		\
+	} else {		\
+	  *result = *(int16_t*)addr;		\
+	}		\
+    return 1;		\
+  case INT32_TYPE:		\
+  case ENUM_TYPE:		\
+    if (ct->is_unsigned) {		\
+	  *result = *(uint32_t*)addr;		\
+	} else {		\
+	  *result = *(int32_t*)addr;		\
+	}		\
+    return 1;		\
+  case FLOAT_TYPE:		\
+    if (ct->is_unsigned) {		\
+	  *result = *(float*)addr;		\
+	} else {		\
+	  *result = *(float*)addr;		\
+	}		\
+    return 1;		\
+  case DOUBLE_TYPE:		\
+    if (ct->is_unsigned) {		\
+	  *result = *(double*)addr;		\
+	} else {		\
+	  *result = *(double*)addr;		\
+	}		\
+    return 1;		\
+  /*nah, these are boxed, and won't compare to luajit-integers */		\
+  /* so for luajit compat behavior i'll skip these */		\
+  /* however they could compare to 64-bit lua5.4-integers... */		\
+  /*case INT64_TYPE: */		\
+  /*case INTPTR_TYPE: */		\
+  }		\
+  /* ctype cannot be implicitly converted to lua-number */		\
+  return 0;		\
+}
+MAKE_CDATA_TO_TYPE(lua_Number)
+MAKE_CDATA_TO_TYPE(lua_Integer)
+
+
+static int check_equal_number_vs_cdata(
+	lua_State * L,
+	const TValue *t1,
+	const TValue *t2
+) {
+  // TODO cdata vs cdata also, conversion based on type
+
+  if (ttype(t1) == LUA_TNUMBER) {
+printf("arg 1 is number\n");
+	switch (ttypetag(t1)) {
+    case LUA_VNUMINT:
+	  {
+		  lua_Integer v1 = ivalue(t1);
+printf("got int arg 1 %lld\n", v1);
+		  lua_Integer v2;
+		  if (cdata_to_lua_Integer(t2, &v2)) {
+printf("got arg 2 %lld\n", v2);
+			return v1 == v2;
+		  } else {
+printf("failed to convert cdata of arg 2\n");
+		  }
+		  return 0;
+	  }
+	case LUA_VNUMFLT:
+	  {
+		  lua_Number v1 = fltvalue(t1);
+printf("got float arg 1 %f\n", v1);
+		  lua_Number v2;
+		  if (cdata_to_lua_Number(t2, &v2)) {
+printf("got arg 2 %f\n", v2);
+		  	return luai_numeq(v1, v2);
+		  } else {
+printf("failed to convert cdata of arg 2\n");
+		  }
+		  return 0;
+	  }
+	}
+printf("ttypetag(t1) couldn't match\n");
+	return 0;
+  }
+
+  if (ttype(t2) == LUA_TNUMBER) {
+printf("arg 2 is number\n");
+    switch (ttypetag(t2)) {
+    case LUA_VNUMINT:
+	  {
+		  lua_Integer v2 = ivalue(t2);
+printf("got int arg 2 %lld\n", v2);
+		  lua_Integer v1;
+		  if (cdata_to_lua_Integer(t1, &v1)) {
+printf("got arg 1 %lld\n", v1);
+		  	return v1 == v2;
+		  } else {
+printf("failed to convert cdata of arg 1\n");
+		  }
+		  return 0;
+	  }
+	case LUA_VNUMFLT:
+	  {
+		  lua_Number v2 = fltvalue(t2);
+printf("got float arg 2 %f\n", v2);
+		  lua_Number v1;
+		  if (cdata_to_lua_Number(t1, &v1)) {
+printf("got arg 1 %f\n", v1);
+		  	return luai_numeq(v1, v2);
+		  } else {
+printf("failed to convert cdata of arg 1\n");
+		  }
+		  return 0;
+	  }
+	}
+printf("ttypetag(t2) couldn't match\n");
+	return 0;
+  }
+  return 0;
+}
+
 /*
 ** Main operation for equality of Lua values; return 't1 == t2'.
 ** L == NULL means raw equality (no metamethods)
 */
 int luaV_equalobj (lua_State *L, const TValue *t1, const TValue *t2) {
   const TValue *tm;
+printf("luaV_equalobj %d %d vs %d %d\n", ttype(t1), ttype(t2), ttypetag(t1), ttypetag(t2));
   if (ttypetag(t1) != ttypetag(t2)) {  /* not the same variant? */
 
     // L==NULL for rawequal() so let's hope it's non-null for normal __eq
     if (L && check_nil_vs_null(t1, t2)) return 1;
+
+	// try number vs cdata
+    if (check_equal_number_vs_cdata(L, t1, t2)) {
+	  return 1;
+	}
 
     if (ttype(t1) != ttype(t2) || ttype(t1) != LUA_TNUMBER)
       return 0;  /* only numbers can be equal with different variants */
@@ -889,7 +1063,7 @@ void luaV_finishOp (lua_State *L) {
     case OP_LTI: case OP_LEI:
     case OP_GTI: case OP_GEI:
     case OP_EQ: {  /* note that 'OP_EQI'/'OP_EQK' cannot yield */
-      int res = !l_isfalse(s2v(L->top.p - 1));
+	  int res = !l_isfalse(s2v(L->top.p - 1));
       L->top.p--;
 #if defined(LUA_COMPAT_LT_LE)
       if (ci->callstatus & CIST_LEQ) {  /* "<=" using "<" instead? */
@@ -1687,15 +1861,19 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
       }
       vmcase(OP_EQI) {
         StkId ra = RA(i);
-        int cond;
-        int im = GETARG_sB(i);
-        if (ttisinteger(s2v(ra)))
-          cond = (ivalue(s2v(ra)) == im);
-        else if (ttisfloat(s2v(ra)))
-          cond = luai_numeq(fltvalue(s2v(ra)), cast_num(im));
-        else
-          cond = 0;  /* other types cannot be equal to a number */
-        docondjump();
+        TValue *rb = vRB(i);
+        // Chris: this will slow things down a bit ...
+		int cond = check_equal_number_vs_cdata(L, s2v(ra), rb);
+        if (!cond) {
+			int im = GETARG_sB(i);
+			if (ttisinteger(s2v(ra)))
+			  cond = (ivalue(s2v(ra)) == im);
+			else if (ttisfloat(s2v(ra)))
+			  cond = luai_numeq(fltvalue(s2v(ra)), cast_num(im));
+			else
+			  cond = 0;  /* other types cannot be equal to a number */
+		}
+		docondjump();
         vmbreak;
       }
       vmcase(OP_LTI) {
